@@ -63,18 +63,14 @@ export const NAV_LINKS = [
 ] as const;
 
 export const HERO_CONTENT = {
-  /**
-   * Portrait image placed in /public.
-   * Bright subject on a near-black ground reads best in GrainDissolve mono mode.
-   * Replace this file with your own studio portrait.
-   */
-  portraitSrc: "/portrait/9.jpg",
-  portraitAlt: "Portrait rendered as drifting monochrome grains",
-  /** Focal point [x, y] from 0–1 to keep the subject centred in the frame. */
-  portraitFocus: [0.5, 0.5] as [number, number],
+  /** Cropped photo and fine grain generated from portrait.jpg.png. */
+  portraitSrc: "/portrait/hero-portrait.webp",
+  portraitGrainSrc: "/portrait/hero-grain.webp",
+  portraitPointsSrc: "/portrait/hero-grains.bin",
+  portraitAlt: "Portrait of Avika Pandey. Move the pointer or use the arrow keys to reveal the photograph.",
   primaryCta: { label: "View work", href: "/#work" },
   secondaryCta: { label: "Contact me", href: "/#contact" },
-  interactionHint: "Move across the portrait · Click to pulse",
+  interactionHint: "Move to scatter · Click for a shockwave",
 } as const;
 
 export const FEATURED_WORK_CONTENT = {

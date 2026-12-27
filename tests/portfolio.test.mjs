@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, access } from "node:fs/promises";
 import { resolve } from "node:path";
 import ts from "typescript";
+import sharp from "sharp";
 
 const source = await readFile(new URL("../data/portfolio.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -32,6 +33,24 @@ test("published projects have valid titles, local covers and deep links", async 
 test("hero artwork and contact destination are configured", async () => {
   await access(resolve("public", HERO_CONTENT.portraitSrc.replace(/^\//, "")));
   assert.ok(SITE_META.email || SITE_META.bookCallUrl || SOCIAL_LINKS.length);
+});
+
+test("hero grain and reveal photo have matching transparent framing", async () => {
+  const photo = await sharp(resolve("public", HERO_CONTENT.portraitSrc.replace(/^\//, ""))).metadata();
+  const grain = await sharp(resolve("public", HERO_CONTENT.portraitGrainSrc.replace(/^\//, ""))).metadata();
+  assert.equal(photo.width, 470);
+  assert.equal(photo.height, 974);
+  assert.equal(grain.width / grain.height, photo.width / photo.height);
+  assert.ok(photo.hasAlpha && grain.hasAlpha);
+});
+
+test("interactive portrait grains match the photo framing", async () => {
+  const points = await readFile(resolve("public", HERO_CONTENT.portraitPointsSrc.replace(/^\//, "")));
+  const count = points.readUInt32LE(4);
+  assert.equal(points.readUInt16LE(0), 470);
+  assert.equal(points.readUInt16LE(2), 974);
+  assert.ok(count > 100_000);
+  assert.equal(points.length, 8 + count * 6);
 });
 
 test("skill groups have unique identifiers and readable summaries", () => {

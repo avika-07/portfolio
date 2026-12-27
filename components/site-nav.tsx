@@ -36,7 +36,7 @@ export function SiteNav() {
         "fixed inset-x-0 top-0 z-40 transition-[background-color,border-color,backdrop-filter] duration-[260ms] [transition-timing-function:var(--ease-out-ui)]",
         scrolled || menuOpen
           ? "border-b border-[var(--border-dark)] bg-[rgb(15_15_16/0.78)] backdrop-blur-md backdrop-saturate-150"
-          : "border-b border-transparent bg-[rgb(15_15_16/0.72)]"
+          : pathname === "/" ? "border-b border-transparent bg-transparent" : "border-b border-transparent bg-[rgb(15_15_16/0.72)]"
       )}
     >
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">

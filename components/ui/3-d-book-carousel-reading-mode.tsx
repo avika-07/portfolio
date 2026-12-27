@@ -51,8 +51,10 @@ export default function BookCarousel3D({
   const trackRef = useRef<HTMLDivElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
   const wrapperRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const hitRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const rafRef = useRef<number | null>(null);
   const wakeRef = useRef<() => void>(() => {});
+  const onOpenBookRef = useRef(onOpenBook);
   const [activeTitle, setActiveTitle] = useState(books[initialIndex]?.title ?? '');
   const [openedIndex, setOpenedIndex] = useState(-1);
   const reading = openedIndex !== -1;
@@ -64,8 +66,11 @@ export default function BookCarousel3D({
     startX: 0,
     scrollStart: 0,
     opened: -1,
+    pending: -1,
     openness: new Array(books.length).fill(0),
   });
+
+  useEffect(() => { onOpenBookRef.current = onOpenBook; }, [onOpenBook]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -84,8 +89,21 @@ export default function BookCarousel3D({
 
     function step() {
       const s = state.current;
+      // Finish closing the old cover before moving to and opening the new one.
+      if (s.pending !== -1 && s.openness.every(value => value < 0.02)) {
+        s.openness.fill(0);
+        s.target = s.pending;
+        if (Math.abs(s.current - s.target) < 0.01) {
+          const next = s.pending;
+          s.current = next;
+          s.opened = next;
+          s.pending = -1;
+          onOpenBookRef.current?.(next, books[next]);
+        }
+      }
       s.current += (s.target - s.current) * (reduced ? 1 : 0.08);
       let moving = Math.abs(s.target - s.current) > 0.001;
+      if (s.pending !== -1) moving = true;
       if (!moving) s.current = s.target;
 
       // Compute widths + cumulative left positions
@@ -97,7 +115,11 @@ export default function BookCarousel3D({
         const openness = Math.max(0, 1 - Math.abs(diff));
         const eo = smoothstep(openness);
         const w = spineWidths[i] + eo * (OPEN_W - spineWidths[i]);
-        left += w + GAP;
+        // The reading page shifts right as the cover swings open. Reserve
+        // that space so the neighboring spine stays clear of the page.
+        const swing = smoothstep(Math.max(0, (s.openness[i] - 0.5) * 2));
+        const readingSpace = window.innerWidth >= 700 ? swing * OPEN_W / 2 : 0;
+        left += w + GAP + readingSpace;
       }
 
       const getCenter = (i: number, prog: number) => {
@@ -134,7 +156,7 @@ export default function BookCarousel3D({
 
         // Reading mode
         const target = s.opened === i ? 1 : 0;
-        s.openness[i] += (target - s.openness[i]) * (reduced ? 1 : 0.06);
+        s.openness[i] += (target - s.openness[i]) * (reduced ? 1 : s.pending !== -1 ? 0.12 : 0.06);
         if (Math.abs(target - s.openness[i]) > 0.001) moving = true;
         else s.openness[i] = target;
         const cOpen = s.openness[i];
@@ -160,6 +182,23 @@ export default function BookCarousel3D({
 
         const spine = el.querySelector<HTMLElement>('.bc-spine');
         if (spine) spine.style.filter = `brightness(${0.6 + eo * 0.4})`;
+      });
+
+      // A preserve-3d wrapper can receive clicks far outside its visible
+      // face. Position separate, flat hit targets over the projected faces.
+      const rootRect = root!.getBoundingClientRect();
+      const hitRects = wrapperRefs.current.map((el, i) => {
+        const centered = Math.abs(i - s.current) < 0.6;
+        return el?.querySelector<HTMLElement>(centered ? '.bc-front' : '.bc-spine')?.getBoundingClientRect();
+      });
+      hitRefs.current.forEach((button, i) => {
+        const rect = hitRects[i];
+        if (!button || !rect) return;
+        button.style.left = `${rect.left - rootRect.left}px`;
+        button.style.top = `${rect.top - rootRect.top}px`;
+        button.style.width = `${rect.width}px`;
+        button.style.height = `${rect.height}px`;
+        button.style.pointerEvents = s.opened === i || s.pending === i ? 'none' : 'auto';
       });
 
       if (progressRef.current) {
@@ -193,6 +232,7 @@ export default function BookCarousel3D({
         s.target = start;
         s.current = start;
         s.opened = -1;
+        s.pending = -1;
         s.dragging = false;
         s.openness.fill(0);
         setOpenedIndex(-1);
@@ -202,7 +242,7 @@ export default function BookCarousel3D({
     };
     const onWheel = (e: WheelEvent) => {
       if (!root.contains(e.target as Node)) return;
-      if (state.current.opened !== -1) return;
+      if (state.current.opened !== -1 || state.current.pending !== -1) return;
       // Vertical scrolling moves the page without advancing the shelf.
       const delta = e.shiftKey ? e.deltaY : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0;
       if (!delta) return;
@@ -211,13 +251,13 @@ export default function BookCarousel3D({
     };
     const onMouseDown = (e: MouseEvent) => {
       if (!root.contains(e.target as Node)) return;
-      if (state.current.opened !== -1) return;
+      if (state.current.opened !== -1 || state.current.pending !== -1) return;
       state.current.dragging = true;
       state.current.startX = e.clientX;
       state.current.scrollStart = state.current.target;
     };
     const onMouseMove = (e: MouseEvent) => {
-      if (!state.current.dragging || state.current.opened !== -1) return;
+      if (!state.current.dragging || state.current.opened !== -1 || state.current.pending !== -1) return;
       state.current.target = clamp(state.current.scrollStart + (e.clientX - state.current.startX) * -0.01);
       wake();
     };
@@ -225,13 +265,13 @@ export default function BookCarousel3D({
 
     const onTouchStart = (e: TouchEvent) => {
       if (!root.contains(e.target as Node)) return;
-      if (state.current.opened !== -1) return;
+      if (state.current.opened !== -1 || state.current.pending !== -1) return;
       state.current.dragging = true;
       state.current.startX = e.touches[0].clientX;
       state.current.scrollStart = state.current.target;
     };
     const onTouchMove = (e: TouchEvent) => {
-      if (!state.current.dragging || state.current.opened !== -1) return;
+      if (!state.current.dragging || state.current.opened !== -1 || state.current.pending !== -1) return;
       state.current.target = clamp(state.current.scrollStart + (e.touches[0].clientX - state.current.startX) * -0.01);
       wake();
     };
@@ -265,11 +305,15 @@ export default function BookCarousel3D({
 
   function handleClick(i: number) {
     const s = state.current;
-    if (Math.round(s.current) === i) {
-      const nextOpen = s.opened === i ? -1 : i;
-      s.opened = nextOpen;
-      setOpenedIndex(nextOpen);
-      if (nextOpen !== -1) onOpenBook?.(i, books[i]);
+    if (s.opened === i || s.pending === i) {
+      closeReading();
+      return;
+    }
+    if (s.opened !== -1 || s.pending !== -1 || s.openness.some(value => value > 0.02) || Math.round(s.current) === i) {
+      s.opened = -1;
+      s.pending = i;
+      s.dragging = false;
+      setOpenedIndex(i);
     } else {
       s.target = i;
     }
@@ -278,6 +322,7 @@ export default function BookCarousel3D({
 
   function closeReading() {
     state.current.opened = -1;
+    state.current.pending = -1;
     setOpenedIndex(-1);
     wakeRef.current();
   }
@@ -322,16 +367,6 @@ export default function BookCarousel3D({
                 key={i}
                 ref={(el) => { wrapperRefs.current[i] = el; }}
                 className="bc-wrapper"
-                role={openedIndex === i ? undefined : "button"}
-                tabIndex={openedIndex === i ? -1 : 0}
-                aria-label={b.title}
-                onKeyDown={(event) => {
-                  if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-                    event.preventDefault();
-                    handleClick(i);
-                  }
-                }}
-                onClick={() => handleClick(i)}
               >
                 <div className="bc-book" style={{ height: `${b.h}px` }}>
                   {/* Front hinge (cover + inside) */}
@@ -374,6 +409,14 @@ export default function BookCarousel3D({
             );
           })}
         </div>
+      </div>
+
+      <div className="bc-hit-layer">
+        {books.map((book, i) => (
+          <button key={i} ref={(el) => { hitRefs.current[i] = el; }} type="button"
+            className="bc-hit-target" aria-label={book.title} aria-expanded={openedIndex === i}
+            tabIndex={openedIndex === i ? -1 : 0} onClick={() => handleClick(i)} />
+        ))}
       </div>
 
       <div className="bc-progress">
@@ -422,7 +465,10 @@ const CSS = `
 .bc-close:hover .bc-line-1  { transform: translateY(-50%) rotate(135deg); }
 .bc-close:hover .bc-line-2  { transform: translateY(-50%) rotate(45deg); }
 
-.bc-scene { position: absolute; inset: 0; perspective: 3000px; overflow: hidden; }
+.bc-scene { position: absolute; inset: 0; perspective: 3000px; overflow: hidden; pointer-events: none; z-index: 0; }
+.bc-hit-layer { position: absolute; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
+.bc-hit-target { position: absolute; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: none; }
+.bc-hit-target:focus-visible { outline: 2px solid var(--ink-on-dark); outline-offset: 3px; }
 .bc-track {
   position: absolute; bottom: 4%; left: 50%;
   transform-style: preserve-3d; will-change: transform;
@@ -461,7 +507,8 @@ const CSS = `
 .bc-page-eyebrow { font-family: var(--font-portfolio); font-size: 10px; letter-spacing: 4px; text-transform: uppercase; color: var(--color-charcoal); margin-bottom: 15px; }
 .bc-page-title { font-family: var(--font-portfolio); font-size: 18px; font-weight: 400; letter-spacing: 2px; text-transform: uppercase; color: var(--color-ink); margin: 0; line-height: 1.4; }
 .bc-page-description { font-size: 13px; line-height: 1.45; color: var(--color-charcoal); margin: 16px 0 0; }
-.bc-page-link { display: inline-block; margin-top: 14px; color: var(--color-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.bc-page-link { display: inline-block; margin-top: 14px; color: var(--color-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; pointer-events: auto; }
+.bc-page[aria-hidden="true"] .bc-page-link { pointer-events: none; }
 .bc-page-rule { width: 20px; height: 1px; background: var(--color-ink); margin: 20px auto 0; }
 
 .bc-overlay {

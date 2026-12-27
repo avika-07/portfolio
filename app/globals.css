@@ -103,10 +103,123 @@ body {
 
 /* Adjacent sections share their edge colors for a continuous blend. */
 .hero-surface {
+  --hero-portrait-height: calc(max(921.6px, 144svh) - 96px);
+  --hero-portrait-trim: clamp(120px, 20vw, 250px);
+  padding-top: calc(var(--hero-portrait-height) * 0.9682 - var(--hero-portrait-trim));
+  padding-bottom: clamp(48px, 8svh, 110px);
   background: linear-gradient(180deg, var(--color-ink) 55%,
     color-mix(in srgb, var(--color-ink) 85%, var(--color-charcoal)) 72%,
     color-mix(in srgb, var(--color-ink) 45%, var(--color-charcoal)) 87%,
     var(--color-charcoal) 100%);
+}
+
+@media (min-width: 768px) {
+  .hero-content {
+    position: absolute;
+    z-index: 1;
+    top: max(640px, 100svh);
+    left: 0;
+    width: 100%;
+    transform: translateY(-100%);
+  }
+}
+
+.hero-portrait {
+  top: 0;
+  left: 50%;
+  /* The crop starts 31 pixels above the hair in the 974-pixel source. */
+  transform: translate(-50%, calc(var(--hero-portrait-height) * -0.0318));
+  width: calc(var(--hero-portrait-height) * 0.482546);
+  height: calc(var(--hero-portrait-height) - var(--hero-portrait-trim));
+  overflow: hidden;
+}
+
+.hero-portrait-art {
+  width: 100%;
+  height: var(--hero-portrait-height);
+}
+
+@property --portrait-reveal {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.portrait-reveal {
+  --reveal-x: 50%;
+  --reveal-y: 35%;
+  --reveal-radius: clamp(70px, 9vw, 135px);
+  --reveal-shape: radial-gradient(circle var(--reveal-radius) at var(--reveal-x) var(--reveal-y),
+    rgb(0 0 0 / var(--portrait-reveal)) 0%, rgb(0 0 0 / var(--portrait-reveal)) 32%,
+    rgb(0 0 0 / calc(var(--portrait-reveal) * 0.8)) 52%,
+    rgb(0 0 0 / calc(var(--portrait-reveal) * 0.35)) 74%, transparent 100%);
+  position: relative;
+  width: auto;
+  max-width: 100%;
+  height: 100%;
+  aspect-ratio: 470 / 974;
+  margin-inline: auto;
+  touch-action: pan-y;
+  transition: --portrait-reveal 220ms ease-out;
+}
+
+.portrait-reveal[data-revealing="true"] {
+  --portrait-reveal: 1;
+}
+
+.portrait-grain,
+.portrait-photo {
+  pointer-events: none;
+}
+
+.portrait-particle-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.portrait-reveal[data-rendered="true"] .portrait-grain,
+.portrait-reveal[data-rendered="true"] .portrait-photo {
+  visibility: hidden;
+}
+
+.portrait-reveal[data-rendered="true"] .portrait-particle-canvas {
+  opacity: 1;
+}
+
+.portrait-grain {
+  mask-image: linear-gradient(black, black), var(--reveal-shape);
+  mask-composite: exclude;
+  -webkit-mask-image: linear-gradient(black, black), var(--reveal-shape);
+  -webkit-mask-composite: xor;
+}
+
+.portrait-photo {
+  mask-image: var(--reveal-shape);
+  -webkit-mask-image: var(--reveal-shape);
+}
+
+.hero-portrait-fade {
+  mask-image: linear-gradient(to bottom, black 0%, black 82%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, black 82%, transparent);
+}
+
+@media (max-width: 767px) {
+  .hero-surface {
+    --hero-portrait-height: max(777.6px, 108svh);
+    min-height: max(720px, 100svh);
+    padding-bottom: 0;
+  }
+
+  .hero-portrait {
+    top: 0;
+    left: 50%;
+    width: calc(var(--hero-portrait-height) * 0.482546);
+    height: calc(var(--hero-portrait-height) - var(--hero-portrait-trim));
+  }
 }
 
 .featured-surface {
@@ -161,20 +274,23 @@ body {
 }
 
 .contact-surface::after {
-  background: linear-gradient(180deg in oklab, var(--color-ivory),
-    color-mix(in oklab, var(--color-ink) 10%, var(--color-ivory)) 22%,
-    color-mix(in oklab, var(--color-ink) 35%, var(--color-ivory)) 48%,
-    color-mix(in oklab, var(--color-ink) 65%, var(--color-ivory)) 68%,
-    color-mix(in oklab, var(--color-ink) 90%, var(--color-ivory)) 85%,
-    var(--color-ink));
+  height: clamp(140px, 22vh, 260px);
+  background: linear-gradient(180deg in oklab, var(--color-ivory) 0%,
+    color-mix(in oklab, var(--color-ink) 5%, var(--color-ivory)) 12%,
+    color-mix(in oklab, var(--color-ink) 20%, var(--color-ivory)) 28%,
+    color-mix(in oklab, var(--color-ink) 45%, var(--color-ivory)) 46%,
+    color-mix(in oklab, var(--color-ink) 72%, var(--color-ivory)) 62%,
+    color-mix(in oklab, var(--color-ink) 90%, var(--color-ivory)) 75%,
+    color-mix(in oklab, var(--color-ink) 98%, var(--color-ivory)) 85%,
+    var(--color-ink) 94%, var(--color-ink) 100%);
 }
 
-/* Feather the fixed footer at the moving curtain edge. */
-.footer-reveal-fade {
-  height: clamp(120px, 22vh, 260px);
-  background: linear-gradient(to bottom, var(--color-ink),
-    rgb(15 15 16 / 0.9) 16%, rgb(15 15 16 / 0.6) 38%,
-    rgb(15 15 16 / 0.25) 65%, rgb(15 15 16 / 0.06) 85%, transparent);
+/* Let the footer artwork emerge from the same ink as the contact fade. */
+.footer-artwork {
+  mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.15) 5%,
+    rgb(0 0 0 / 0.65) 13%, black 23%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.15) 5%,
+    rgb(0 0 0 / 0.65) 13%, black 23%);
 }
 
 .contact-surface :focus-visible {

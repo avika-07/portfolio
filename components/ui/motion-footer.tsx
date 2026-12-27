@@ -304,20 +304,19 @@ export function CinematicFooter() {
         {/* The actual footer stays fixed to the viewport underneath everything */}
         <footer className="relative flex min-h-[max(520px,75svh)] w-full flex-col justify-between overflow-hidden bg-background text-foreground cinematic-footer-wrapper">
           
-          {/* Ambient Light & Grid Background */}
-          <div className="footer-aurora absolute left-1/2 top-1/2 h-[60vh] w-[80vw] -translate-x-1/2 -translate-y-1/2 animate-footer-breathe rounded-[50%] blur-[80px] pointer-events-none z-0" />
-          <div className="footer-bg-grid absolute inset-0 z-0 pointer-events-none" />
-
-          {/* Giant background text */}
-          <div
-            ref={giantTextRef}
-            className="footer-giant-bg-text absolute -bottom-[5vh] left-0 right-0 text-center whitespace-nowrap z-0 pointer-events-none select-none"
-          >
-            PORTFOLIO
+          <div className="footer-artwork absolute inset-0 z-0 overflow-hidden pointer-events-none" aria-hidden="true">
+            <div className="footer-aurora absolute left-1/2 top-1/2 h-[60vh] w-[80vw] -translate-x-1/2 -translate-y-1/2 animate-footer-breathe rounded-[50%] blur-[80px]" />
+            <div className="footer-bg-grid absolute inset-0" />
+            <div
+              ref={giantTextRef}
+              className="footer-giant-bg-text absolute -bottom-[5vh] left-0 right-0 text-center whitespace-nowrap select-none"
+            >
+              PORTFOLIO
+            </div>
           </div>
 
           {/* 1. Diagonal Sleek Marquee (Top of footer) */}
-          <div className="absolute top-12 left-0 w-full overflow-hidden border-y border-border/50 bg-background/60 backdrop-blur-md py-4 z-10 -rotate-2 scale-110 shadow-2xl">
+          <div className="absolute top-12 left-0 w-full overflow-hidden border-y border-border/50 bg-background/60 backdrop-blur-md py-4 z-10 -rotate-2 scale-110">
             <div className="flex w-max animate-footer-scroll-marquee text-xs md:text-sm font-bold tracking-[0.3em] text-muted-foreground uppercase">
               <MarqueeItem />
               <MarqueeItem />
