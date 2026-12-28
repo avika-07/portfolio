@@ -29,6 +29,7 @@ export interface Book {
   category?: string;
   description?: string;
   href?: string;
+  repositoryUrl?: string;
 }
 
 interface BookCarousel3DProps {
@@ -41,6 +42,55 @@ interface BookCarousel3DProps {
 const OPEN_W = 240;
 const GAP = 80;
 const smoothstep = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const COVER_SPRING = {
+  open: { stiffness: 68, damping: 16 },
+  close: { stiffness: 36, damping: 12 },
+} as const;
+
+function BookPageContent({ book, pageIndex, interactive = false }: {
+  book: Book;
+  pageIndex: number;
+  interactive?: boolean;
+}) {
+  const eyebrow = pageIndex === 0
+    ? book.category ?? "Selected work"
+    : pageIndex === 1
+      ? "Overview"
+      : book.repositoryUrl ? "Source" : "Next";
+  const title = pageIndex === 0
+    ? book.title
+    : pageIndex === 1
+      ? "Project overview"
+      : book.repositoryUrl ? "Source code" : "Project details";
+  const description = pageIndex === 0
+    ? null
+    : pageIndex === 1
+      ? book.description
+      : book.repositoryUrl
+        ? "Browse the project source and implementation."
+        : book.href
+          ? "Open the project entry for more details."
+          : book.description;
+
+  return (
+    <div className="bc-page-inner">
+      <div className="bc-page-eyebrow">{eyebrow}</div>
+      <h3 className="bc-page-title">{title}</h3>
+      <div className="bc-page-rule" />
+      {description && <p className="bc-page-description">{description}</p>}
+      {pageIndex === 2 && book.href && (
+        <Link href={book.href} tabIndex={interactive ? 0 : -1} className="bc-page-link" onClick={(event) => event.stopPropagation()}>
+          View project
+        </Link>
+      )}
+      {pageIndex === 2 && book.repositoryUrl && (
+        <a href={book.repositoryUrl} target="_blank" rel="noopener noreferrer" tabIndex={interactive ? 0 : -1} className="bc-page-link" onClick={(event) => event.stopPropagation()}>
+          Source code <span className="sr-only">(opens in a new tab)</span>
+        </a>
+      )}
+    </div>
+  );
+}
 
 export default function BookCarousel3D({
   books,
@@ -56,7 +106,14 @@ export default function BookCarousel3D({
   const wakeRef = useRef<() => void>(() => {});
   const onOpenBookRef = useRef(onOpenBook);
   const [activeTitle, setActiveTitle] = useState(books[initialIndex]?.title ?? '');
+  const activeTitleRef = useRef(books[initialIndex]?.title ?? '');
   const [openedIndex, setOpenedIndex] = useState(-1);
+  const [visiblePagesIndex, setVisiblePagesIndex] = useState(-1);
+  const visiblePagesRef = useRef(-1);
+  const [readingPage, setReadingPage] = useState(0);
+  const closeSequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeBookRef = useRef<() => void>(() => {});
+  const closingRef = useRef(false);
   const reading = openedIndex !== -1;
 
   const state = useRef({
@@ -68,9 +125,28 @@ export default function BookCarousel3D({
     opened: -1,
     pending: -1,
     openness: new Array(books.length).fill(0),
+    opennessVelocity: new Array(books.length).fill(0),
   });
 
   useEffect(() => { onOpenBookRef.current = onOpenBook; }, [onOpenBook]);
+
+  useEffect(() => {
+    if (openedIndex < 0) return;
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (wrapperRefs.current[openedIndex]?.contains(target)) return;
+      // Another book click already has its own close-then-open sequence.
+      if (target.closest('.bc-hit-target')) return;
+      closeBookRef.current();
+    };
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    return () => document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+  }, [openedIndex]);
+
+  function setLeafTurn(page: number, turned: boolean) {
+    setReadingPage(turned ? page : page - 1);
+  }
 
   useEffect(() => {
     const root = rootRef.current;
@@ -79,25 +155,31 @@ export default function BookCarousel3D({
     const rotZs = books.map(b => b.rotZ || 0);
     let visible = false;
     let running = false;
+    let previousFrame = 0;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const wake = () => {
       if (!visible || running) return;
       running = true;
+      previousFrame = performance.now();
       rafRef.current = requestAnimationFrame(step);
     };
     wakeRef.current = wake;
 
-    function step() {
+    function step(now: number) {
       const s = state.current;
+      const dt = Math.min(0.04, Math.max(0.001, (now - previousFrame) / 1000));
+      previousFrame = now;
       // Finish closing the old cover before moving to and opening the new one.
       if (s.pending !== -1 && s.openness.every(value => value < 0.02)) {
         s.openness.fill(0);
+        s.opennessVelocity.fill(0);
         s.target = s.pending;
         if (Math.abs(s.current - s.target) < 0.01) {
           const next = s.pending;
           s.current = next;
           s.opened = next;
           s.pending = -1;
+          setOpenedIndex(next);
           onOpenBookRef.current?.(next, books[next]);
         }
       }
@@ -138,7 +220,11 @@ export default function BookCarousel3D({
       const cameraX = c1 * (1 - frac) + c2 * frac;
 
       const activeIndex = Math.max(0, Math.min(books.length - 1, Math.round(s.current)));
-      setActiveTitle(books[activeIndex].title);
+      const nextTitle = books[activeIndex].title;
+      if (activeTitleRef.current !== nextTitle) {
+        activeTitleRef.current = nextTitle;
+        setActiveTitle(nextTitle);
+      }
 
       wrapperRefs.current.forEach((el, i) => {
         if (!el) return;
@@ -151,15 +237,29 @@ export default function BookCarousel3D({
         let y = 0;
         const rotateY = (1 - eo) * 90;
         const zIndex = Math.round(100 - Math.abs(diff) * 10);
-        const scale = 1 + eo * 0.05;
+        const scale = 1 + eo * 0.025;
         const rotZ = rotZs[i] * (1 - eo);
 
         // Reading mode
         const target = s.opened === i ? 1 : 0;
-        s.openness[i] += (target - s.openness[i]) * (reduced ? 1 : s.pending !== -1 ? 0.12 : 0.06);
-        if (Math.abs(target - s.openness[i]) > 0.001) moving = true;
-        else s.openness[i] = target;
+        if (reduced) {
+          s.openness[i] = target;
+          s.opennessVelocity[i] = 0;
+        } else {
+          const spring = target === 0 ? COVER_SPRING.close : COVER_SPRING.open;
+          const displacement = target - s.openness[i];
+          s.opennessVelocity[i] += (displacement * spring.stiffness - s.opennessVelocity[i] * spring.damping) * dt;
+          s.openness[i] += s.opennessVelocity[i] * dt;
+          if (Math.abs(displacement) < 0.001 && Math.abs(s.opennessVelocity[i]) < 0.01) {
+            s.openness[i] = target;
+            s.opennessVelocity[i] = 0;
+          } else moving = true;
+        }
         const cOpen = s.openness[i];
+        if (s.opened === i && visiblePagesRef.current !== i) {
+          visiblePagesRef.current = i;
+          setVisiblePagesIndex(i);
+        }
 
         const riseP = Math.min(1, cOpen * 2);
         const swingP = Math.max(0, (cOpen - 0.5) * 2);
@@ -168,8 +268,8 @@ export default function BookCarousel3D({
 
         // Leave room for the swinging cover on desktop and center it on phones.
         if (window.innerWidth >= 700) x += easeSwing * (OPEN_W / 2);
-        z += easeRise * 150;
-        y += easeRise * -120;
+        z += easeRise * 70;
+        y += easeRise * -36;
 
         el.style.zIndex = String(zIndex);
         el.style.transform = `translateX(${x}px) translateY(${y}px) translateZ(${z}px) scale(${scale}) rotateZ(${rotZ}deg)`;
@@ -178,7 +278,9 @@ export default function BookCarousel3D({
         if (inner) inner.style.transform = `rotateY(${rotateY}deg)`;
 
         const hinge = el.querySelector<HTMLElement>('.bc-hinge');
-        if (hinge) hinge.style.transform = `translateZ(${spineWidths[i] / 2}px) rotateY(${easeSwing * -140}deg)`;
+        if (hinge) {
+          hinge.style.transform = `translateZ(${spineWidths[i] / 2}px) rotateY(${easeSwing * -140}deg)`;
+        }
 
         const spine = el.querySelector<HTMLElement>('.bc-spine');
         if (spine) spine.style.filter = `brightness(${0.6 + eo * 0.4})`;
@@ -194,15 +296,19 @@ export default function BookCarousel3D({
       hitRefs.current.forEach((button, i) => {
         const rect = hitRects[i];
         if (!button || !rect) return;
-        button.style.left = `${rect.left - rootRect.left}px`;
+        const targetWidth = Math.max(44, rect.width);
+        button.style.left = `${rect.left - rootRect.left - (targetWidth - rect.width) / 2}px`;
         button.style.top = `${rect.top - rootRect.top}px`;
-        button.style.width = `${rect.width}px`;
+        button.style.width = `${targetWidth}px`;
         button.style.height = `${rect.height}px`;
         button.style.pointerEvents = s.opened === i || s.pending === i ? 'none' : 'auto';
       });
 
       if (progressRef.current) {
         progressRef.current.style.width = `${books.length > 1 ? (s.current / (books.length - 1)) * 100 : 100}%`;
+        const progress = progressRef.current.parentElement;
+        const progressValue = String(activeIndex + 1);
+        if (progress?.getAttribute("aria-valuenow") !== progressValue) progress?.setAttribute("aria-valuenow", progressValue);
       }
       if (moving && visible) rafRef.current = requestAnimationFrame(step);
       else { running = false; rafRef.current = null; }
@@ -235,6 +341,7 @@ export default function BookCarousel3D({
         s.pending = -1;
         s.dragging = false;
         s.openness.fill(0);
+        s.opennessVelocity.fill(0);
         setOpenedIndex(-1);
         wake();
         wasBelowViewport = false;
@@ -306,14 +413,21 @@ export default function BookCarousel3D({
   function handleClick(i: number) {
     const s = state.current;
     if (s.opened === i || s.pending === i) {
-      closeReading();
+      closeBookInReverse();
       return;
     }
+    if (closeSequenceTimerRef.current) clearTimeout(closeSequenceTimerRef.current);
+    closeSequenceTimerRef.current = null;
+    closingRef.current = false;
+    // The open cover reveals the title leaf; each paper leaf turns on click.
+    setReadingPage(0);
+    visiblePagesRef.current = -1;
+    setVisiblePagesIndex(-1);
     if (s.opened !== -1 || s.pending !== -1 || s.openness.some(value => value > 0.02) || Math.round(s.current) === i) {
       s.opened = -1;
       s.pending = i;
       s.dragging = false;
-      setOpenedIndex(i);
+      setOpenedIndex(-1);
     } else {
       s.target = i;
     }
@@ -321,15 +435,41 @@ export default function BookCarousel3D({
   }
 
   function closeReading() {
+    if (closeSequenceTimerRef.current) clearTimeout(closeSequenceTimerRef.current);
+    closeSequenceTimerRef.current = null;
+    closingRef.current = false;
     state.current.opened = -1;
     state.current.pending = -1;
+    visiblePagesRef.current = -1;
+    setVisiblePagesIndex(-1);
+    setReadingPage(0);
     setOpenedIndex(-1);
     wakeRef.current();
   }
 
+  function closeBookInReverse(page = readingPage) {
+    if (closingRef.current) return;
+    if (page > 0 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      closingRef.current = true;
+      setReadingPage(page - 1);
+      closeSequenceTimerRef.current = setTimeout(() => {
+        closeSequenceTimerRef.current = null;
+        closingRef.current = false;
+        if (page > 1) closeBookInReverse(page - 1);
+        else closeReading();
+      }, 1000);
+      return;
+    }
+    closeReading();
+  }
+
+  useEffect(() => {
+    closeBookRef.current = closeBookInReverse;
+  });
+
   return (
     <div ref={rootRef} className="bc-container" onKeyDown={(event) => {
-      if (event.key === "Escape") closeReading();
+      if (event.key === "Escape") closeBookInReverse();
       if (!reading && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault();
         wakeRef.current();
@@ -338,13 +478,16 @@ export default function BookCarousel3D({
       }
     }}>
       <style>{CSS}</style>
-      <span className="bc-tl">{FEATURED_WORK_CONTENT.eyebrow}</span>
-      <p className="bc-instructions">{books.length === 1 ? "Select the book to read" : FEATURED_WORK_CONTENT.hint}</p>
-      <Link href={FEATURED_WORK_CONTENT.cta.href} className="bc-tr">{FEATURED_WORK_CONTENT.cta.label}</Link>
+      <div className="bc-tl">
+        <span>{FEATURED_WORK_CONTENT.eyebrow}</span>
+        <h2 id="featured-work-heading">{FEATURED_WORK_CONTENT.heading}</h2>
+      </div>
+      <p className="bc-instructions">{reading ? "Click the page to turn it" : books.length === 1 ? "Select the book to read" : FEATURED_WORK_CONTENT.hint}</p>
+      <Link href={FEATURED_WORK_CONTENT.cta.href} className={`bc-tr ${reading ? 'hidden' : ''}`}>{FEATURED_WORK_CONTENT.cta.label}</Link>
 
       <button
         className={`bc-close ${reading ? 'visible' : ''}`}
-        onClick={closeReading}
+        onClick={() => closeBookInReverse()}
         aria-label="Close book"
         tabIndex={reading ? 0 : -1}
       >
@@ -380,18 +523,48 @@ export default function BookCarousel3D({
                           {b.title}
                         </div>
                       )}
+                      <div aria-hidden="true" className="bc-leather-grain" />
                     </div>
-                    <div className="bc-face bc-inside" style={{ width: OPEN_W }} />
+                    <div className="bc-face bc-inside" style={{ width: OPEN_W }}>
+                      {b.img ? (
+                        <Image src={b.img} alt="" width={240} height={340} className="bc-cover-img" />
+                      ) : (
+                        <div className="bc-cover-text" style={{ color: b.textColor }}>{b.title}</div>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Reading page */}
-                  <div aria-hidden={openedIndex !== i} className="bc-face bc-page" style={{ transform: `translateZ(${sW / 2 - 1}px)` }}>
-                    <div className="bc-page-inner">
-                      <div className="bc-page-eyebrow">{b.category ?? "Selected work"}</div>
-                      <h3 className="bc-page-title">{b.title}</h3>
-                      <div className="bc-page-rule" />
-                      {b.description && <p className="bc-page-description">{b.description}</p>}
-                      {b.href && <Link href={b.href} tabIndex={openedIndex === i ? 0 : -1} className="bc-page-link" onClick={(event) => event.stopPropagation()}>View project</Link>}
+                  {/* The leaf checkboxes and labels follow the reference's CSS turn mechanism. */}
+                  <div
+                    id={`bc-page-${i}`}
+                    aria-hidden={visiblePagesIndex !== i}
+                    className={`bc-face bc-page${visiblePagesIndex === i ? ' bc-page-open' : ''}`}
+                    style={{ transform: `translateZ(${sW / 2 - 1}px)` }}
+                  >
+                    <input id={`bc-leaf-${i}-1`} className="bc-leaf-check bc-leaf-check-1" type="checkbox" checked={visiblePagesIndex === i && readingPage >= 1} onChange={(event) => setLeafTurn(1, event.target.checked)} aria-label={`Turn the first page of ${b.title}`} />
+                    <input id={`bc-leaf-${i}-2`} className="bc-leaf-check bc-leaf-check-2" type="checkbox" checked={visiblePagesIndex === i && readingPage >= 2} onChange={(event) => setLeafTurn(2, event.target.checked)} aria-label={`Turn the second page of ${b.title}`} />
+                    <div className="bc-page-underlay"><BookPageContent book={b} pageIndex={2} interactive={visiblePagesIndex === i && readingPage >= 1} /></div>
+                    <div className="bc-pages-stack">
+                      <div className="bc-leaf bc-leaf-1">
+                        <div className="bc-leaf-face bc-leaf-front"><BookPageContent book={b} pageIndex={0} /></div>
+                        <div className="bc-leaf-face bc-leaf-back"><BookPageContent book={b} pageIndex={1} /></div>
+                        <label className="bc-leaf-label" htmlFor={`bc-leaf-${i}-1`} role="button" tabIndex={visiblePagesIndex === i && readingPage < 2 ? 0 : -1} aria-label={readingPage >= 1 ? `Turn back to the title page of ${b.title}` : `Turn to the overview of ${b.title}`} onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setLeafTurn(1, readingPage < 1);
+                          }
+                        }} />
+                      </div>
+                      <div className="bc-leaf bc-leaf-2">
+                        <div className="bc-leaf-face bc-leaf-front"><BookPageContent book={b} pageIndex={2} /></div>
+                        <div className="bc-leaf-face bc-leaf-back"><BookPageContent book={b} pageIndex={2} interactive={visiblePagesIndex === i && readingPage >= 2} /></div>
+                        <label className="bc-leaf-label" htmlFor={`bc-leaf-${i}-2`} role="button" tabIndex={visiblePagesIndex === i && readingPage >= 1 ? 0 : -1} aria-label={readingPage >= 2 ? `Turn back from project details for ${b.title}` : `Turn to project details for ${b.title}`} onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setLeafTurn(2, readingPage < 2);
+                          }
+                        }} />
+                      </div>
                     </div>
                   </div>
 
@@ -414,12 +587,12 @@ export default function BookCarousel3D({
       <div className="bc-hit-layer">
         {books.map((book, i) => (
           <button key={i} ref={(el) => { hitRefs.current[i] = el; }} type="button"
-            className="bc-hit-target" aria-label={book.title} aria-expanded={openedIndex === i}
+            className="bc-hit-target" aria-label={`Open ${book.title}${book.category ? `, ${book.category}` : ''}`} aria-expanded={openedIndex === i} aria-controls={`bc-page-${i}`}
             tabIndex={openedIndex === i ? -1 : 0} onClick={() => handleClick(i)} />
         ))}
       </div>
 
-      <div className="bc-progress">
+      <div className="bc-progress" role="progressbar" aria-label="Featured project position" aria-valuemin={1} aria-valuemax={books.length} aria-valuenow={Math.max(1, books.findIndex((book) => book.title === activeTitle) + 1)}>
         <div ref={progressRef} className="bc-progress-bar" />
       </div>
     </div>
@@ -429,9 +602,10 @@ export default function BookCarousel3D({
 const CSS = `
 .bc-container { position: absolute; inset: 0; }
 :root { --bc-text: var(--ink-on-dark); }
-.bc-tl, .bc-tr { position: absolute; top: 40px; z-index: 10; opacity: 0.8; font-family: var(--font-portfolio); }
-.bc-instructions { position: absolute; top: 68px; left: 40px; z-index: 10; font-size: 12px; color: var(--ink-on-dark-muted); }
-.bc-tl { left: 40px; font-family: Georgia, serif; font-size: 20px; }
+.bc-tl, .bc-tr { position: absolute; top: 88px; z-index: 10; opacity: 0.88; font-family: var(--font-portfolio); }
+.bc-instructions { position: absolute; top: 166px; left: 40px; z-index: 10; max-width: 42ch; font-size: 12px; line-height: 1.5; color: var(--ink-on-dark-muted); }
+.bc-tl { left: 40px; display: grid; gap: 5px; font-family: Georgia, serif; font-size: 12px; letter-spacing: 0.04em; }
+.bc-tl h2 { margin: 0; font-family: var(--font-portfolio); font-size: clamp(22px, 2vw, 28px); font-weight: 500; letter-spacing: -0.035em; }
 .bc-tr { right: 40px; font-size: 12px; font-weight: 500; }
 
 .bc-header {
@@ -490,24 +664,42 @@ const CSS = `
 }
 .bc-hinge {
   position: absolute; width: 240px; height: 100%; top: 0; left: 0;
-  transform-origin: left center; transform-style: preserve-3d; will-change: transform;
+  transform-origin: left center; transform-style: preserve-3d; backface-visibility: visible; will-change: transform;
 }
-.bc-front { width: 100%; height: 100%; top: 0; left: 0; }
+.bc-front { width: 100%; height: 100%; top: 0; left: 0; transform: translateZ(1px); backface-visibility: hidden; box-shadow: inset 7px 0 13px rgba(0,0,0,0.2), inset -9px 0 15px rgba(0,0,0,0.22), 0 8px 16px rgba(0,0,0,0.18); }
+.bc-leather-grain { position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0.14; mix-blend-mode: soft-light; background-image: repeating-radial-gradient(ellipse at 18% 22%, rgba(255,255,255,.12) 0 .45px, transparent .8px 4px), repeating-linear-gradient(112deg, transparent 0 7px, rgba(0,0,0,.12) 7.5px 8px, transparent 8.5px 17px); }
 .bc-inside {
   width: 100%; height: 100%; top: 0; left: 0;
   background: var(--color-stone); transform: rotateY(180deg) translateZ(1px);
+  backface-visibility: hidden;
   background-image: linear-gradient(to right, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0) 10%);
 }
 .bc-page {
   width: 236px; height: calc(100% - 4px); top: 2px; left: 2px;
   background: var(--color-ivory); box-sizing: border-box;
   box-shadow: inset -5px 0 10px rgba(0,0,0,0.02); border-radius: 1px 3px 3px 1px;
+  overflow: visible; transform-style: preserve-3d; pointer-events: none; visibility: hidden;
 }
-.bc-page-inner { text-align: center; padding: 20px; }
+.bc-page-open { pointer-events: auto; visibility: visible; cursor: pointer; }
+.bc-leaf-check { display: none; }
+.bc-page-underlay { position: absolute; z-index: 0; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 0 5px 5px 0; background: linear-gradient(90deg, #e1ddd8 0%, #fffbf6 100%); box-shadow: inset 0 -1px 2px rgba(50,50,50,.1), inset -1px 0 1px rgba(150,150,150,.2); }
+.bc-pages-stack { position: absolute; z-index: 10; inset: 1% 0; height: 98%; transform-style: preserve-3d; }
+.bc-leaf { position: absolute; inset: 0; transform-origin: left center; transform-style: preserve-3d; transition-property: transform; transition-timing-function: ease; transition-duration: 1s; border-radius: 0 5px 5px 0; }
+.bc-leaf-1 { z-index: 4; transform: rotateY(0deg); }
+.bc-leaf-2 { z-index: 3; transform: rotateY(0deg); }
+.bc-leaf-check-1:checked ~ .bc-pages-stack .bc-leaf-1 { z-index: 2; transform: rotateY(-140deg); }
+.bc-leaf-check-1:checked ~ .bc-pages-stack .bc-leaf-2 { z-index: 4; }
+.bc-leaf-check-2:checked ~ .bc-pages-stack .bc-leaf-2 { transform: rotateY(-140deg); }
+.bc-leaf-face { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; backface-visibility: hidden; background: linear-gradient(90deg, #e1ddd8 0%, #fffbf6 100%); box-shadow: inset 0 -1px 2px rgba(50,50,50,.1), inset -1px 0 1px rgba(150,150,150,.2); border-radius: 0 5px 5px 0; }
+.bc-leaf-face:hover { box-shadow: inset 1px 0 2px rgba(50,50,50,.1), inset -3px 1px 1px rgba(150,150,150,.2); }
+.bc-leaf-back { transform: rotateY(180deg); }
+.bc-leaf-label { position: absolute; z-index: 5; inset: 0; cursor: pointer; }
+.bc-leaf-label:focus-visible { outline: 2px solid var(--color-ink); outline-offset: -4px; }
+.bc-page-inner { position: relative; z-index: 6; width: 100%; text-align: center; padding: 20px; pointer-events: none; }
 .bc-page-eyebrow { font-family: var(--font-portfolio); font-size: 10px; letter-spacing: 4px; text-transform: uppercase; color: var(--color-charcoal); margin-bottom: 15px; }
 .bc-page-title { font-family: var(--font-portfolio); font-size: 18px; font-weight: 400; letter-spacing: 2px; text-transform: uppercase; color: var(--color-ink); margin: 0; line-height: 1.4; }
 .bc-page-description { font-size: 13px; line-height: 1.45; color: var(--color-charcoal); margin: 16px 0 0; }
-.bc-page-link { display: inline-block; margin-top: 14px; color: var(--color-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; pointer-events: auto; }
+.bc-page-link { position: relative; z-index: 7; display: inline-block; margin-top: 14px; color: var(--color-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; pointer-events: auto; }
 .bc-page[aria-hidden="true"] .bc-page-link { pointer-events: none; }
 .bc-page-rule { width: 20px; height: 1px; background: var(--color-ink); margin: 20px auto 0; }
 
@@ -563,15 +755,16 @@ const CSS = `
   .bc-progress { width: 140px; }
 }
 @media (max-width: 600px) {
-  .bc-tl, .bc-tr { top: 24px; }
+  .bc-tl, .bc-tr { top: 80px; }
   .bc-tl, .bc-instructions { left: 20px; }
   .bc-tr { right: 20px; }
-  .bc-instructions { top: 52px; }
-  .bc-close { top: 76px; right: 20px; }
+  .bc-instructions { top: 136px; max-width: calc(100vw - 40px); }
+  .bc-close { top: 80px; right: 20px; }
   .bc-header { display: none; }
   .bc-scene { perspective: 2000px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bc-book, .bc-hinge, .bc-header, .bc-close, .bc-line { transition: none !important; }
+  .bc-leaf { transition: none !important; }
 }
 `;

@@ -71,7 +71,7 @@ export function ProjectsGrid() {
   return (
     <>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-        {filters.length > 1 && <div aria-label="Filter projects" className="flex flex-wrap gap-2">
+        {filters.length > 1 && <div role="group" aria-label="Filter projects" className="flex flex-wrap gap-2">
           {filters.map((item) => <button key={item} type="button" aria-pressed={filter === item} onClick={() => setFilter(item)}
             className={`min-h-11 rounded-full border border-[var(--border-dark-strong)] px-4 text-sm ${filter === item ? "bg-[var(--color-ivory)] text-[var(--color-ink)]" : ""}`}>{item}</button>)}
         </div>}
@@ -83,7 +83,9 @@ export function ProjectsGrid() {
             <button type="button" onClick={() => {
               window.history.replaceState(null, "", `#${project.id}`);
               setSelected(project);
-            }} className="group block w-full overflow-hidden rounded-2xl border border-[var(--border-dark)] text-left">
+            }} aria-haspopup="dialog" aria-expanded={selected?.id === project.id}
+              aria-label={`View details for ${project.title}, ${project.status ?? "selected work"}`}
+              className="group block w-full overflow-hidden rounded-2xl border border-[var(--border-dark)] text-left transition-[border-color,transform] duration-300 hover:border-[var(--border-dark-strong)] active:scale-[0.99]">
               <div className="relative aspect-[16/9]">
                 <Image src={project.image} alt={project.imageAlt} fill sizes="(max-width: 768px) 100vw, 50vw"
                   className="object-cover portfolio-grade transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none" />

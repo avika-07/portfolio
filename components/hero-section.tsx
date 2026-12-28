@@ -25,6 +25,7 @@ export function HeroSection() {
           <div className="flex flex-wrap gap-5 text-sm font-medium">
             <Link href={HERO_CONTENT.primaryCta.href} className="underline underline-offset-4">{HERO_CONTENT.primaryCta.label}</Link>
             <Link href={HERO_CONTENT.secondaryCta.href} className="underline underline-offset-4">{HERO_CONTENT.secondaryCta.label}</Link>
+            <a href={HERO_CONTENT.resumeHref} download className="underline underline-offset-4">Download résumé</a>
           </div>
           <p className="text-xs text-[var(--ink-on-dark-muted)]">{HERO_CONTENT.interactionHint}</p>
         </div>

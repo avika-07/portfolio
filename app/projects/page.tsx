@@ -29,7 +29,7 @@ export default function ProjectsPage() {
             <span className="text-[var(--accent)]">.</span>
           </h1>
           <p className="mt-4 max-w-[52ch] text-[16px] leading-[1.58] text-[var(--ink-on-dark-muted)]">
-            Explore project details and filter by discipline as projects are added.
+            Browse current work and the portfolio codebase. More case studies will appear as project details are ready.
           </p>
         </div>
 

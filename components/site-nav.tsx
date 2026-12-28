@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -12,6 +12,8 @@ export function SiteNav() {
   const pathname = usePathname();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<string | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const onScroll = () => {
@@ -23,12 +25,33 @@ export function SiteNav() {
   }, [pathname]);
 
   useEffect(() => {
+    if (pathname !== "/") return;
+    const sections = NAV_LINKS
+      .filter((item) => item.href.startsWith("/#"))
+      .map((item) => document.getElementById(item.href.slice(2)))
+      .filter((section): section is HTMLElement => section !== null);
+    const ratios = new Map<Element, number>();
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => ratios.set(entry.target, entry.intersectionRatio));
+      const active = [...ratios.entries()]
+        .filter(([, ratio]) => ratio > 0)
+        .sort((a, b) => b[1] - a[1] || a[0].getBoundingClientRect().top - b[0].getBoundingClientRect().top)[0]?.[0];
+      setActiveSection(active instanceof HTMLElement ? active.id : null);
+    }, { rootMargin: "-18% 0px -62% 0px", threshold: [0, 0.1, 0.25, 0.5] });
+    sections.forEach((section) => observer.observe(section));
+    return () => observer.disconnect();
+  }, [pathname]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape" && menuOpen) {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [menuOpen]);
 
   return (
     <header
@@ -54,12 +77,14 @@ export function SiteNav() {
         {/* Desktop navigation */}
         <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
           {NAV_LINKS.map((item) => {
-            const isActive =
-              item.href === "/projects" && pathname.startsWith("/projects");
+            const isActive = item.href === "/projects"
+              ? pathname.startsWith("/projects")
+              : pathname === "/" && activeSection === item.href.slice(2);
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive ? "location" : undefined}
                 className={cn(
                   "inline-flex min-h-[40px] items-center rounded-full px-3.5 text-[14px] font-medium transition-[color,background-color] duration-200",
                   isActive
@@ -75,6 +100,7 @@ export function SiteNav() {
 
         {/* Mobile menu trigger */}
         <button
+          ref={menuButtonRef}
           type="button"
           onClick={() => setMenuOpen((prev) => !prev)}
           aria-expanded={menuOpen}
@@ -104,12 +130,14 @@ export function SiteNav() {
           >
             <ul className="flex flex-col gap-1">
               {NAV_LINKS.map((item) => {
-                const isActive =
-                  item.href === "/projects" && pathname.startsWith("/projects");
+                const isActive = item.href === "/projects"
+                  ? pathname.startsWith("/projects")
+                  : pathname === "/" && activeSection === item.href.slice(2);
                 return (
                   <li key={item.href}>
                     <Link
                       href={item.href}
+                      aria-current={isActive ? "location" : undefined}
                       onClick={() => setMenuOpen(false)}
                       className={cn(
                         "flex min-h-[48px] items-center justify-between rounded-[var(--radius-sm)] px-3 text-[16px] font-medium transition-colors duration-150",

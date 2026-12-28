@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" fill="none">
+  <defs>
+    <linearGradient id="backdrop" x1="92" y1="49" x2="1100" y2="652" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2A2A2C"/>
+      <stop offset="1" stop-color="#0F0F10"/>
+    </linearGradient>
+    <linearGradient id="page" x1="585" y1="256" x2="841" y2="453" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F2EFE9"/>
+      <stop offset="1" stop-color="#C9C2B6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="675" fill="url(#backdrop)"/>
+  <path d="M50 49H1150M50 626H1150" stroke="#5B5B5E" stroke-opacity=".52"/>
+  <text x="76" y="111" fill="#C9C2B6" font-family="Arial,sans-serif" font-size="18" letter-spacing="5">AVIKA PANDEY · PORTFOLIO</text>
+  <text x="76" y="220" fill="#F2EFE9" font-family="Arial,sans-serif" font-size="64" letter-spacing="-2">A digital portfolio</text>
+  <text x="78" y="264" fill="#C9C2B6" font-family="Arial,sans-serif" font-size="20" letter-spacing="2">PROFILE · SELECTED WORK · CONTACT</text>
+  <g transform="translate(682 310) rotate(-5)">
+    <path d="M0 0c81-18 158-18 238 0v198c-80-18-157-18-238 0V0Z" fill="#2A2A2C" stroke="#5B5B5E" stroke-width="2"/>
+    <path d="M238 0c79-18 158-18 238 0v198c-80-18-159-18-238 0V0Z" fill="url(#page)" stroke="#C9C2B6" stroke-width="2"/>
+    <path d="M238 4v191" stroke="#0F0F10" stroke-opacity=".5" stroke-width="4"/>
+    <path d="M278 60h142M278 83h118M278 106h130" stroke="#5B5B5E" stroke-opacity=".54" stroke-width="3"/>
+    <text x="85" y="116" fill="#F2EFE9" font-family="Georgia,serif" font-size="82">AP</text>
+  </g>
+  <text x="77" y="579" fill="#F2EFE9" font-family="Arial,sans-serif" font-size="22" letter-spacing="2">NEXT.JS / REACT / TYPESCRIPT</text>
+  <text x="77" y="610" fill="#9B9B9E" font-family="Arial,sans-serif" font-size="16" letter-spacing="2">SOURCE: GITHUB.COM/AVIKA-07/PORTFOLIO</text>
+</svg>

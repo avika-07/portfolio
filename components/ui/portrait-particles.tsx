@@ -11,33 +11,6 @@ export type ParticleController = {
 const TRAIL = 6;
 const LIFE = 0.8;
 
-// Match the feathered face region used by the portrait grain generator.
-function faceGrainWeight(x: number, y: number) {
-  const distance = Math.hypot((x - 178) / 74, (y - 151) / 87);
-  const t = Math.max(0, Math.min(1, (distance - 0.78) / 0.32));
-  return 1 - t * t * (3 - 2 * t);
-}
-
-function clothGrainWeight(x: number, y: number) {
-  const ellipse = (cx: number, cy: number, rx: number, ry: number) => {
-    const distance = Math.hypot((x - cx) / rx, (y - cy) / ry);
-    const t = Math.max(0, Math.min(1, (distance - 0.72) / 0.48));
-    return 1 - t * t * (3 - 2 * t);
-  };
-  return Math.max(
-    ellipse(154, 360, 72, 155),
-    ellipse(220, 408, 76, 190),
-    ellipse(164, 552, 66, 130),
-    ellipse(222, 782, 78, 182),
-    ellipse(313, 247, 54, 128),
-  );
-}
-
-function grainSample(index: number) {
-  let value = Math.imul(index ^ 0x45d9f3b, 0x45d9f3b);
-  value = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
-  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
-}
 const photoVertex = `#version 300 es
 precision highp float;
 out vec2 vUv;
@@ -50,16 +23,16 @@ const photoFragment = `#version 300 es
 precision highp float;
 uniform vec2 uResolution;
 uniform vec3 uTrail[6];
-uniform float uRadius;
+uniform float uRevealRadius;
 uniform sampler2D uPhoto;
 in vec2 vUv;
 out vec4 outColor;
 void main() {
   float reveal = 0.0;
   for (int i = 0; i < 6; i++) {
-    float age = 1.0 - smoothstep(0.10, 0.80, uTrail[i].z);
+    float age = 1.0 - smoothstep(0.02, 0.42, uTrail[i].z);
     float d = length(vUv * uResolution - uTrail[i].xy);
-    reveal = max(reveal, age * (1.0 - smoothstep(uRadius * 0.18, uRadius, d)));
+    reveal = max(reveal, age * (1.0 - smoothstep(uRevealRadius * 0.18, uRevealRadius, d)));
   }
   vec4 photo = texture(uPhoto, vUv);
   outColor = vec4(photo.rgb, photo.a * reveal);
@@ -76,10 +49,11 @@ out vec2 vToneAlpha;
 void main() {
   vec2 p = aPosition / uResolution * vec2(2,-2) + vec2(-1,1);
   gl_Position = vec4(p, 0, 1);
-  float size = aGrain.y * uScale * uDpr;
-  gl_PointSize = max(1.0, size);
+  // Make each stipple easier to see while lowering alpha to keep local detail.
+  float size = aGrain.y * uScale * uDpr * 1.35;
+  gl_PointSize = max(1.25, size);
   float arrival = smoothstep(aGrain.z, aGrain.z + 0.6, uArrival);
-  vToneAlpha = vec2(aGrain.x, min(1.0, size * size * 1.8) * arrival);
+  vToneAlpha = vec2(aGrain.x, min(1.0, size * size * 0.54) * arrival);
 }`;
 const grainFragment = `#version 300 es
 precision highp float;
@@ -107,7 +81,9 @@ export function PortraitParticles({ pointsSrc, photoSrc, controller, onReady }: 
     const gl = cv.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
     if (!gl) return;
     let disposed = false, raf = 0, width = 0, height = 0, dpr = 1, sourceHeight = 974, count = 0;
-    let visible = false, started = false, startTime = 0, lastFrame = 0;
+    let visible = false, started = false, startTime = 0, lastFrame = 0, assetsStarted = false;
+    let loadController: AbortController | null = null;
+    let loadedPhoto: HTMLImageElement | null = null;
     let source: DataView | null = null;
     let home = new Float32Array(0), pos = new Float32Array(0), vel = new Float32Array(0);
     const pointer = { x: 0, y: 0, px: 0, py: 0, speed: 0, last: 0, inside: false };
@@ -147,6 +123,8 @@ export function PortraitParticles({ pointsSrc, photoSrc, controller, onReady }: 
     buffers.push(posBuffer, grainBuffer);
     const radius = () => Math.min(100, Math.max(45, Math.min(width, height) * 0.24))
       * (1 + Math.min(1, pointer.speed / 2500));
+    const revealRadius = () => Math.min(54, Math.max(30, Math.min(width, height) * 0.11))
+      * (1 + Math.min(0.25, pointer.speed / 7000));
 
     const draw = (now: number) => {
       const time = started ? (now - startTime) / 1000 : 0;
@@ -163,7 +141,7 @@ export function PortraitParticles({ pointsSrc, photoSrc, controller, onReady }: 
       gl.bindVertexArray(vao);
       gl.useProgram(photoProgram);
       gl.uniform2f(gl.getUniformLocation(photoProgram, "uResolution"), width, height);
-      gl.uniform1f(gl.getUniformLocation(photoProgram, "uRadius"), radius());
+      gl.uniform1f(gl.getUniformLocation(photoProgram, "uRevealRadius"), revealRadius());
       gl.uniform3fv(gl.getUniformLocation(photoProgram, "uTrail[0]"), uniforms);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.uniform1i(gl.getUniformLocation(photoProgram, "uPhoto"), 0);
@@ -234,31 +212,21 @@ export function PortraitParticles({ pointsSrc, photoSrc, controller, onReady }: 
       dpr = Math.min(2, window.devicePixelRatio || 1);
       cv.width = Math.round(width * dpr); cv.height = Math.round(height * dpr);
       if (!source || !width || !height) return;
-      // Keep many more individual grains around the face, where sparse
-      // sampling otherwise loses the eyes and other small features.
-      const stride = height < 480 ? 10 : 5;
-      const baseProbability = 1 / stride;
-      const faceProbability = height < 480 ? 0.45 : 0.85;
-      const clothProbability = height < 480 ? 0.32 : 0.58;
+      // The generated file is weighted toward facial and clothing detail.
+      // Simulate fewer points on compact and constrained devices.
+      const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+      const cores = navigator.hardwareConcurrency || 8;
+      const veryConstrained = cores <= 2 || (deviceMemory !== undefined && deviceMemory <= 2);
+      const constrained = cores <= 4 || (deviceMemory !== undefined && deviceMemory <= 4);
+      const compact = window.matchMedia("(max-width: 767px)").matches;
+      const stride = veryConstrained ? 4 : compact || constrained ? 2 : 1;
       const total = source.getUint32(4, true);
-      const sourceWidth = source.getUint16(0, true);
-      const selected = new Uint32Array(total);
-      const sizes = new Float32Array(total);
+      const selected = new Uint32Array(Math.ceil(total / stride));
+      const sizes = new Float32Array(Math.ceil(total / stride));
       count = 0;
-      for (let i = 0; i < total; i++) {
-        const k = 8 + i * 6;
-        const x = source.getUint16(k, true) / 65535 * sourceWidth;
-        const y = source.getUint16(k + 2, true) / 65535 * sourceHeight;
-        const face = x > 95 && x < 265 && y > 55 && y < 250 ? faceGrainWeight(x, y) : 0;
-        const cloth = clothGrainWeight(x, y) * (1 - face);
-        const detail = Math.max(face, cloth * 0.78);
-        const detailProbability = Math.max(faceProbability * face, clothProbability * cloth * 0.78) /
-          Math.max(0.001, detail);
-        const probability = baseProbability + (detailProbability - baseProbability) * detail;
-        if (i % stride !== 0 && grainSample(i) >= (probability - baseProbability) / (1 - baseProbability)) continue;
+      for (let i = 0; i < total; i += stride) {
         selected[count] = i;
-        // Smaller points preserve the overall tone as facial density rises.
-        sizes[count] = Math.sqrt(1 / probability);
+        sizes[count] = Math.sqrt(stride);
         count++;
       }
       home = new Float32Array(count * 2); pos = new Float32Array(count * 2); vel = new Float32Array(count * 2);
@@ -284,19 +252,26 @@ export function PortraitParticles({ pointsSrc, photoSrc, controller, onReady }: 
     };
     const observer = new ResizeObserver(build);
     observer.observe(cv);
-    const intersection = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      if (visible) {
-        if (!started && count) { started = true; startTime = performance.now(); }
-        wake();
-      } else { cancelAnimationFrame(raf); raf = 0; }
-    }, { threshold: 0.15 });
-    intersection.observe(cv);
     const lost = (event: Event) => { event.preventDefault(); onReady(false); };
     cv.addEventListener("webglcontextlost", lost);
-    const photo = new Image();
-    const photoLoaded = new Promise<void>((resolve, reject) => { photo.onload = () => resolve(); photo.onerror = reject; photo.src = photoSrc; });
-    Promise.all([fetch(pointsSrc).then((r) => { if (!r.ok) throw new Error("Missing grains"); return r.arrayBuffer(); }), photoLoaded])
+    const loadAssets = () => {
+      if (assetsStarted || disposed) return;
+      assetsStarted = true;
+      loadController = new AbortController();
+      const photo = new Image();
+      loadedPhoto = photo;
+      const photoLoaded = new Promise<void>((resolve, reject) => {
+        photo.onload = () => resolve();
+        photo.onerror = reject;
+        photo.src = photoSrc;
+      });
+      Promise.all([
+        fetch(pointsSrc, { signal: loadController.signal }).then((r) => {
+          if (!r.ok) throw new Error("Missing grains");
+          return r.arrayBuffer();
+        }),
+        photoLoaded,
+      ])
       .then(([bytes]) => {
         if (disposed) return;
         const data = new DataView(bytes);
@@ -337,11 +312,23 @@ export function PortraitParticles({ pointsSrc, photoSrc, controller, onReady }: 
           },
         };
         build(); onReady(true);
-      }).catch(() => { if (!disposed) onReady(false); });
+      }).catch(() => { if (!disposed && !loadController?.signal.aborted) onReady(false); });
+    };
+    const intersection = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible) {
+        loadAssets();
+        if (!started && count) { started = true; startTime = performance.now(); }
+        wake();
+      } else { cancelAnimationFrame(raf); raf = 0; }
+    }, { threshold: 0.15 });
+    intersection.observe(cv);
     return () => {
       disposed = true; controller.current = null;
       observer.disconnect(); intersection.disconnect(); cv.removeEventListener("webglcontextlost", lost);
-      photo.onload = null; cleanup();
+      loadController?.abort();
+      if (loadedPhoto) loadedPhoto.onload = null;
+      cleanup();
     };
   }, [pointsSrc, photoSrc, controller, onReady]);
 

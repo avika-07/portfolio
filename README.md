@@ -27,6 +27,7 @@ Most content lives in `data/portfolio.ts`.
 - Edit `ABOUT_CONTENT` and `SKILLS_GROUPS` with verified information. Add tools only when you can discuss them.
 - Add projects to `PROJECTS`. Set a unique `id`, a title, description, local cover image and alt text, category, status, and `href` in the form `/projects#your-id`. Set `isPlaceholder` to `false` to publish. Set `featured` to `true` to include the project on the shelf. Optional `repositoryUrl` and `demoUrl` fields appear in the project dialog.
 - Unpublished placeholder entries remain available as templates and are excluded from the public pages.
-- The About background is `public/about-banner-placeholder.jpg`. Replace it with your own licensed artwork when ready.
+- Set `SITE_URL` to the deployed HTTPS origin using `.env.example` so canonical social preview URLs and the sitemap can be generated.
+- The About background uses Avika's portrait from `public/portrait/hero-portrait.webp`.
 
 The site respects reduced-motion preferences. The grain effect falls back to a static image when WebGL is unavailable. The project shelf stops animating when it settles or leaves the viewport.

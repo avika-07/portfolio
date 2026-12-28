@@ -6,7 +6,9 @@ import { SKILLS_GROUPS } from "@/data/portfolio";
 import { cn } from "@/lib/utils";
 
 export function SkillsSection() {
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const openId = pinnedId ?? hoverId;
 
   return (
     <section
@@ -46,12 +48,12 @@ export function SkillsSection() {
                   if (
                     window.matchMedia("(hover: hover) and (pointer: fine)").matches
                   ) {
-                    setOpenId(group.id);
+                    setHoverId(group.id);
                   }
                 }}
                 onMouseLeave={() => {
                   if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
-                    setOpenId((current) => current === group.id ? null : current);
+                    setHoverId((current) => current === group.id ? null : current);
                   }
                 }}
               >
@@ -59,9 +61,10 @@ export function SkillsSection() {
                   type="button"
                   aria-expanded={expanded}
                   aria-controls={panelId}
-                  onClick={() =>
-                    setOpenId((prev) => (prev === group.id ? null : group.id))
-                  }
+                  onClick={() => {
+                    setHoverId(null);
+                    setPinnedId((current) => current === group.id ? null : group.id);
+                  }}
                   className="group flex min-h-[88px] w-full cursor-pointer items-center justify-between gap-6 py-7 text-left sm:min-h-[116px] sm:py-9"
                 >
                   <div className="flex items-baseline gap-5 sm:gap-10">
@@ -121,12 +124,25 @@ export function SkillsSection() {
                           </li>
                         ))}
                       </ul>}
+                      {group.tools.length === 0 && <p className="text-sm text-[var(--ink-on-dark-subtle)] lg:col-span-7 lg:text-right">
+                        No verified tools or project examples listed yet.
+                      </p>}
                     </div>
                   </div>
                 </div>
               </div>
             );
           })}
+        </div>
+        <div className="mt-6 flex justify-end">
+          <a
+            href="https://github.com/avika-07"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--ink-on-dark)] underline decoration-[var(--border-dark-strong)] underline-offset-4 transition-colors hover:text-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]"
+          >
+            Browse GitHub profile
+          </a>
         </div>
       </div>
     </section>

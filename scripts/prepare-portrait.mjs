@@ -38,7 +38,8 @@ const random = () => {
 const scale = 3, outWidth = width * scale, outHeight = height * scale;
 const pixels = Buffer.alloc(outWidth * outHeight * 4);
 const points = [];
-const gap = 0.31;
+const dynamicPoints = [];
+const gap = 0.27;
 // Feather the face region so extra detail blends into the hair and clothing.
 const faceWeight = (x, y) => {
   const distance = Math.hypot((x - 178) / 74, (y - 151) / 87);
@@ -84,6 +85,12 @@ for (let pass = 0; pass < 3; pass++) {
     const cx = px * scale, cy = py * scale;
     const diameter = (0.22 + random() * 0.12 + lum * 0.10) * (1 - face * 0.13 - bodyWeight * 0.12);
     points.push([px, py, tone, diameter]);
+    // Keep the complete high-density stipple in the static artwork, and a
+    // detail-weighted subset for the interactive simulation.
+    const hash = (Math.imul(Math.floor(px * 1024) + 1, 374761393) ^
+      Math.imul(Math.floor(py * 1024) + 1, 668265263)) >>> 0;
+    const dynamicChance = 0.018 + face * 0.34 + bodyWeight * 0.085;
+    if (hash / 4294967296 < dynamicChance) dynamicPoints.push([px, py, tone, diameter]);
     const radius = diameter * scale / 2;
     for (let yy = Math.max(0, Math.floor(cy - radius - 1)); yy < Math.min(outHeight, Math.ceil(cy + radius + 1)); yy++) {
       for (let xx = Math.max(0, Math.floor(cx - radius - 1)); xx < Math.min(outWidth, Math.ceil(cx + radius + 1)); xx++) {
@@ -104,13 +111,14 @@ await sharp(pixels, { raw: { width: outWidth, height: outHeight, channels: 4 } }
   .resize(width * 2, height * 2)
   .webp({ quality: 90, alphaQuality: 92 }).toFile("public/portrait/hero-grain.webp");
 
-// The live renderer uses the same grains as the static fallback.
-const binary = Buffer.alloc(8 + points.length * 6);
+// The live renderer uses a detail-weighted subset; the static fallback keeps
+// every point for the crispest facial and fabric detail.
+const binary = Buffer.alloc(8 + dynamicPoints.length * 6);
 binary.writeUInt16LE(width, 0);
 binary.writeUInt16LE(height, 2);
-binary.writeUInt32LE(points.length, 4);
-for (let i = 0; i < points.length; i++) {
-  const [x, y, tone, diameter] = points[i];
+binary.writeUInt32LE(dynamicPoints.length, 4);
+for (let i = 0; i < dynamicPoints.length; i++) {
+  const [x, y, tone, diameter] = dynamicPoints[i];
   const offset = 8 + i * 6;
   binary.writeUInt16LE(Math.round(x / width * 65535), offset);
   binary.writeUInt16LE(Math.round(y / height * 65535), offset + 2);

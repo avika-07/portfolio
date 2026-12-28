@@ -148,7 +148,7 @@ body {
 .portrait-reveal {
   --reveal-x: 50%;
   --reveal-y: 35%;
-  --reveal-radius: clamp(70px, 9vw, 135px);
+  --reveal-radius: clamp(32px, 5vw, 58px);
   --reveal-shape: radial-gradient(circle var(--reveal-radius) at var(--reveal-x) var(--reveal-y),
     rgb(0 0 0 / var(--portrait-reveal)) 0%, rgb(0 0 0 / var(--portrait-reveal)) 32%,
     rgb(0 0 0 / calc(var(--portrait-reveal) * 0.8)) 52%,
@@ -304,19 +304,6 @@ body {
 
 .about-art {
   background: var(--color-ink) url("/about-banner-placeholder.jpg") center / cover no-repeat;
-}
-
-.about-art-moving {
-  animation: about-drift 18s ease-in-out infinite alternate;
-}
-
-@keyframes about-drift {
-  from { transform: scale(1); }
-  to { transform: scale(1.06); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .about-art-moving { animation: none; }
 }
 
 /* Fade media across the full width at both section boundaries. */

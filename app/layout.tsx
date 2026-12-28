@@ -1,13 +1,31 @@
 import type { Metadata } from "next";
 import { SITE_META } from "@/data/portfolio";
+import { SITE_URL } from "@/lib/site-url";
 import { SiteLoader } from "@/components/site-loader";
 import { SiteNav } from "@/components/site-nav";
 import { MotionProvider } from "@/components/page-transition";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: SITE_URL,
   title: SITE_META.title,
   description: SITE_META.description,
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    siteName: SITE_META.name,
+    title: SITE_META.title,
+    description: SITE_META.description,
+    images: SITE_URL
+      ? [{ url: new URL("/api/og", SITE_URL).toString(), width: 1200, height: 630, alt: `${SITE_META.name} — developer portfolio` }]
+      : [],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_META.title,
+    description: SITE_META.description,
+    images: SITE_URL ? [{ url: new URL("/api/og", SITE_URL).toString(), alt: `${SITE_META.name} — developer portfolio` }] : [],
+  },
 };
 
 export default function RootLayout({
