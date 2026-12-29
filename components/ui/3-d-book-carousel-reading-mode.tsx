@@ -41,11 +41,24 @@ interface BookCarousel3DProps {
 
 const OPEN_W = 240;
 const GAP = 80;
+const PAGE_TURN_MS = 1000;
 const smoothstep = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
-const COVER_SPRING = {
-  open: { stiffness: 68, damping: 16 },
-  close: { stiffness: 36, damping: 12 },
-} as const;
+const COVER_OPEN_SPRING = { stiffness: 68, damping: 16 } as const;
+
+// Match the CSS `ease` curve used by the paper leaves.
+function pageEase(t: number) {
+  if (t <= 0 || t >= 1) return t;
+  const bezier = (u: number, a: number, b: number) =>
+    3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u;
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 14; i++) {
+    const mid = (low + high) / 2;
+    if (bezier(mid, 0.25, 0.25) < t) low = mid;
+    else high = mid;
+  }
+  return bezier((low + high) / 2, 0.1, 1);
+}
 
 function BookPageContent({ book, pageIndex, interactive = false }: {
   book: Book;
@@ -126,6 +139,8 @@ export default function BookCarousel3D({
     pending: -1,
     openness: new Array(books.length).fill(0),
     opennessVelocity: new Array(books.length).fill(0),
+    coverSwing: new Array<number>(books.length).fill(0),
+    coverClosures: new Array<{ startedAt: number; fromOpen: number; fromSwing: number } | null>(books.length).fill(null),
   });
 
   useEffect(() => { onOpenBookRef.current = onOpenBook; }, [onOpenBook]);
@@ -170,7 +185,7 @@ export default function BookCarousel3D({
       const dt = Math.min(0.04, Math.max(0.001, (now - previousFrame) / 1000));
       previousFrame = now;
       // Finish closing the old cover before moving to and opening the new one.
-      if (s.pending !== -1 && s.openness.every(value => value < 0.02)) {
+      if (s.pending !== -1 && s.openness.every(value => value < 0.02) && s.coverClosures.every(value => value === null)) {
         s.openness.fill(0);
         s.opennessVelocity.fill(0);
         s.target = s.pending;
@@ -199,7 +214,7 @@ export default function BookCarousel3D({
         const w = spineWidths[i] + eo * (OPEN_W - spineWidths[i]);
         // The reading page shifts right as the cover swings open. Reserve
         // that space so the neighboring spine stays clear of the page.
-        const swing = smoothstep(Math.max(0, (s.openness[i] - 0.5) * 2));
+        const swing = s.coverSwing[i];
         const readingSpace = window.innerWidth >= 700 ? swing * OPEN_W / 2 : 0;
         left += w + GAP + readingSpace;
       }
@@ -245,26 +260,50 @@ export default function BookCarousel3D({
         if (reduced) {
           s.openness[i] = target;
           s.opennessVelocity[i] = 0;
-        } else {
-          const spring = target === 0 ? COVER_SPRING.close : COVER_SPRING.open;
+          s.coverSwing[i] = target;
+          s.coverClosures[i] = null;
+        } else if (target === 1) {
+          s.coverClosures[i] = null;
           const displacement = target - s.openness[i];
-          s.opennessVelocity[i] += (displacement * spring.stiffness - s.opennessVelocity[i] * spring.damping) * dt;
+          s.opennessVelocity[i] += (displacement * COVER_OPEN_SPRING.stiffness - s.opennessVelocity[i] * COVER_OPEN_SPRING.damping) * dt;
           s.openness[i] += s.opennessVelocity[i] * dt;
           if (Math.abs(displacement) < 0.001 && Math.abs(s.opennessVelocity[i]) < 0.01) {
             s.openness[i] = target;
             s.opennessVelocity[i] = 0;
           } else moving = true;
+          s.coverSwing[i] = smoothstep(Math.max(0, (s.openness[i] - 0.5) * 2));
+        } else {
+          let closure = s.coverClosures[i];
+          if (!closure && (s.openness[i] > 0 || s.coverSwing[i] > 0)) {
+            closure = { startedAt: now, fromOpen: s.openness[i], fromSwing: s.coverSwing[i] };
+            s.coverClosures[i] = closure;
+          }
+          if (closure) {
+            const progress = Math.min(1, (now - closure.startedAt) / PAGE_TURN_MS);
+            const remaining = 1 - pageEase(progress);
+            s.openness[i] = closure.fromOpen * remaining;
+            s.coverSwing[i] = closure.fromSwing * remaining;
+            s.opennessVelocity[i] = 0;
+            if (progress < 1) moving = true;
+            else {
+              s.openness[i] = 0;
+              s.coverSwing[i] = 0;
+              s.coverClosures[i] = null;
+            }
+          }
         }
         const cOpen = s.openness[i];
         if (s.opened === i && visiblePagesRef.current !== i) {
           visiblePagesRef.current = i;
           setVisiblePagesIndex(i);
+        } else if (s.opened !== i && s.openness[i] === 0 && visiblePagesRef.current === i) {
+          visiblePagesRef.current = -1;
+          setVisiblePagesIndex(-1);
         }
 
         const riseP = Math.min(1, cOpen * 2);
-        const swingP = Math.max(0, (cOpen - 0.5) * 2);
         const easeRise = smoothstep(riseP);
-        const easeSwing = smoothstep(swingP);
+        const easeSwing = s.coverSwing[i];
 
         // Leave room for the swinging cover on desktop and center it on phones.
         if (window.innerWidth >= 700) x += easeSwing * (OPEN_W / 2);
@@ -342,6 +381,10 @@ export default function BookCarousel3D({
         s.dragging = false;
         s.openness.fill(0);
         s.opennessVelocity.fill(0);
+        s.coverSwing.fill(0);
+        s.coverClosures.fill(null);
+        visiblePagesRef.current = -1;
+        setVisiblePagesIndex(-1);
         setOpenedIndex(-1);
         wake();
         wasBelowViewport = false;
@@ -421,8 +464,6 @@ export default function BookCarousel3D({
     closingRef.current = false;
     // The open cover reveals the title leaf; each paper leaf turns on click.
     setReadingPage(0);
-    visiblePagesRef.current = -1;
-    setVisiblePagesIndex(-1);
     if (s.opened !== -1 || s.pending !== -1 || s.openness.some(value => value > 0.02) || Math.round(s.current) === i) {
       s.opened = -1;
       s.pending = i;
@@ -440,8 +481,6 @@ export default function BookCarousel3D({
     closingRef.current = false;
     state.current.opened = -1;
     state.current.pending = -1;
-    visiblePagesRef.current = -1;
-    setVisiblePagesIndex(-1);
     setReadingPage(0);
     setOpenedIndex(-1);
     wakeRef.current();
@@ -457,7 +496,7 @@ export default function BookCarousel3D({
         closingRef.current = false;
         if (page > 1) closeBookInReverse(page - 1);
         else closeReading();
-      }, 1000);
+      }, PAGE_TURN_MS);
       return;
     }
     closeReading();
@@ -537,8 +576,8 @@ export default function BookCarousel3D({
                   {/* The leaf checkboxes and labels follow the reference's CSS turn mechanism. */}
                   <div
                     id={`bc-page-${i}`}
-                    aria-hidden={visiblePagesIndex !== i}
-                    className={`bc-face bc-page${visiblePagesIndex === i ? ' bc-page-open' : ''}`}
+                    aria-hidden={visiblePagesIndex !== i || openedIndex !== i}
+                    className={`bc-face bc-page${visiblePagesIndex === i ? ' bc-page-open' : ''}${visiblePagesIndex === i && openedIndex !== i ? ' bc-page-closing' : ''}`}
                     style={{ transform: `translateZ(${sW / 2 - 1}px)` }}
                   >
                     <input id={`bc-leaf-${i}-1`} className="bc-leaf-check bc-leaf-check-1" type="checkbox" checked={visiblePagesIndex === i && readingPage >= 1} onChange={(event) => setLeafTurn(1, event.target.checked)} aria-label={`Turn the first page of ${b.title}`} />
@@ -548,7 +587,7 @@ export default function BookCarousel3D({
                       <div className="bc-leaf bc-leaf-1">
                         <div className="bc-leaf-face bc-leaf-front"><BookPageContent book={b} pageIndex={0} /></div>
                         <div className="bc-leaf-face bc-leaf-back"><BookPageContent book={b} pageIndex={1} /></div>
-                        <label className="bc-leaf-label" htmlFor={`bc-leaf-${i}-1`} role="button" tabIndex={visiblePagesIndex === i && readingPage < 2 ? 0 : -1} aria-label={readingPage >= 1 ? `Turn back to the title page of ${b.title}` : `Turn to the overview of ${b.title}`} onKeyDown={(event) => {
+                        <label className="bc-leaf-label" htmlFor={`bc-leaf-${i}-1`} role="button" tabIndex={openedIndex === i && visiblePagesIndex === i && readingPage < 2 ? 0 : -1} aria-label={readingPage >= 1 ? `Turn back to the title page of ${b.title}` : `Turn to the overview of ${b.title}`} onKeyDown={(event) => {
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
                             setLeafTurn(1, readingPage < 1);
@@ -558,7 +597,7 @@ export default function BookCarousel3D({
                       <div className="bc-leaf bc-leaf-2">
                         <div className="bc-leaf-face bc-leaf-front"><BookPageContent book={b} pageIndex={2} /></div>
                         <div className="bc-leaf-face bc-leaf-back"><BookPageContent book={b} pageIndex={2} interactive={visiblePagesIndex === i && readingPage >= 2} /></div>
-                        <label className="bc-leaf-label" htmlFor={`bc-leaf-${i}-2`} role="button" tabIndex={visiblePagesIndex === i && readingPage >= 1 ? 0 : -1} aria-label={readingPage >= 2 ? `Turn back from project details for ${b.title}` : `Turn to project details for ${b.title}`} onKeyDown={(event) => {
+                        <label className="bc-leaf-label" htmlFor={`bc-leaf-${i}-2`} role="button" tabIndex={openedIndex === i && visiblePagesIndex === i && readingPage >= 1 ? 0 : -1} aria-label={readingPage >= 2 ? `Turn back from project details for ${b.title}` : `Turn to project details for ${b.title}`} onKeyDown={(event) => {
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
                             setLeafTurn(2, readingPage < 2);
@@ -681,10 +720,11 @@ const CSS = `
   overflow: visible; transform-style: preserve-3d; pointer-events: none; visibility: hidden;
 }
 .bc-page-open { pointer-events: auto; visibility: visible; cursor: pointer; }
+.bc-page-closing { pointer-events: none; cursor: default; }
 .bc-leaf-check { display: none; }
 .bc-page-underlay { position: absolute; z-index: 0; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 0 5px 5px 0; background: linear-gradient(90deg, #e1ddd8 0%, #fffbf6 100%); box-shadow: inset 0 -1px 2px rgba(50,50,50,.1), inset -1px 0 1px rgba(150,150,150,.2); }
 .bc-pages-stack { position: absolute; z-index: 10; inset: 1% 0; height: 98%; transform-style: preserve-3d; }
-.bc-leaf { position: absolute; inset: 0; transform-origin: left center; transform-style: preserve-3d; transition-property: transform; transition-timing-function: ease; transition-duration: 1s; border-radius: 0 5px 5px 0; }
+.bc-leaf { position: absolute; inset: 0; transform-origin: left center; transform-style: preserve-3d; transition-property: transform; transition-timing-function: ease; transition-duration: ${PAGE_TURN_MS}ms; border-radius: 0 5px 5px 0; }
 .bc-leaf-1 { z-index: 4; transform: rotateY(0deg); }
 .bc-leaf-2 { z-index: 3; transform: rotateY(0deg); }
 .bc-leaf-check-1:checked ~ .bc-pages-stack .bc-leaf-1 { z-index: 2; transform: rotateY(-140deg); }
